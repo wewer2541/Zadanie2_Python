@@ -1,0 +1,63 @@
+# Zostaví Vykon.exe na počítači s Windows (server GitHubu) a zverejní ho
+# v časti Releases. Spustí sa po každom nahratí kódu alebo ručne (Run workflow).
+name: Build EXE
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # potrebné na vytvorenie Release
+
+concurrency:
+  group: build-exe
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Inštalácia knižníc
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Zostavenie Vykon.exe
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name Vykon main.py
+
+      - name: Kontrola, či sa okno aplikácie otvorí
+        shell: pwsh
+        run: |
+          Start-Process dist/Vykon.exe
+          $title = $null
+          foreach ($i in 1..60) {
+            Start-Sleep -Seconds 1
+            $title = Get-Process Vykon -ErrorAction SilentlyContinue |
+              Where-Object { $_.MainWindowTitle -like '*Zadanie 2*' } |
+              Select-Object -First 1 -ExpandProperty MainWindowTitle
+            if ($title) { break }
+          }
+          Get-Process Vykon -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $title) { throw 'Okno aplikácie sa neotvorilo.' }
+          Write-Host "Okno sa otvorilo: $title"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Vykon-exe
+          path: dist/Vykon.exe
+          if-no-files-found: error
+
+      - name: Zverejnenie v Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete v1.0 --yes --cleanup-tag || true
+          gh release create v1.0 dist/Vykon.exe --target "$GITHUB_SHA" \
+            --title "Vykon 1.0" --notes "Aplikácia pre Windows, Python nie je potrebný."
